@@ -1,7 +1,5 @@
 #!/bin/bash
 # Once, on the login node after setup_env.sh: download models (datasets are not downloaded).
-# The default TOKENIZER is gated: accept its licence on huggingface.co, then log in with
-#   source scripts/slurm/config.sh && $ENV_TRAIN/bin/huggingface-cli login
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/config.sh"
 hf() { "$ENV_TRAIN/bin/huggingface-cli" download "$@" --exclude "*.msgpack" "*.h5" "*.ot" "rust_model*" >/dev/null && echo "ok  $1"; }

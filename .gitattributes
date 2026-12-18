@@ -1,0 +1,3 @@
+# Slurm and bash on the server need LF, whatever core.autocrlf is on Windows
+*.sh text eol=lf
+*.sbatch text eol=lf

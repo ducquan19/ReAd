@@ -1,4 +1,4 @@
-# Training environment (Python 3.10 or 3.11). scripts/slurm/setup_env.sh installs it.
+# Training environment (Python 3.10; TinyLLaVA's templates fail to import on 3.11+). scripts/slurm/setup_env.sh installs it.
 #
 # TinyLLaVA Factory pins torch==2.0.1, so install it with --no-deps AFTER this file:
 #   pip install -r requirements.txt

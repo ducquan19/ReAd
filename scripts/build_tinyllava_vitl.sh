@@ -10,7 +10,8 @@
 #   bash /path/to/adpo_repro/scripts/build_tinyllava_vitl.sh
 # Data: LLaVA-1.5 pretrain (blip_laion_cc_sbu_558k) and finetune (llava_v1_5_mix665k) sets,
 # prepared as described in the TinyLLaVA Factory README.
-# NOTE: the tokenizer meta-llama/Llama-2-7b-hf is gated on Hugging Face (accept the licence).
+# NOTE: OpenELM uses the Llama-2 tokenizer. meta-llama/Llama-2-7b-hf is gated, so the default is
+# an ungated repo whose tokenizer.model is byte-identical.
 set -e
 
 PRETRAIN_JSON=${PRETRAIN_JSON:-/data/llava/text_files/blip_laion_cc_sbu_558k.json}
@@ -20,7 +21,7 @@ FINETUNE_IMAGES=${FINETUNE_IMAGES:-/data/llava}
 OUT=${OUT:-./checkpoints}
 GPUS=${GPUS:-localhost:0,1,2,3}
 PORT=${PORT:-29503}
-TOKENIZER=${TOKENIZER:-meta-llama/Llama-2-7b-hf}
+TOKENIZER=${TOKENIZER:-hf-internal-testing/llama-tokenizer}
 NGPU=${NGPU:-4}                      # must match GPUS; keeps the global batch at 4-GPU size
 
 LLM=apple/OpenELM-450M-Instruct

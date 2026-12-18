@@ -17,7 +17,7 @@ fi
 : "${IMAGENET:=$DATA/imagenet/train}"
 : "${LLAVA_DATA:=$DATA/llava}"                # LLaVA-1.5 pretrain + finetune data (TinyLLaVA README)
 : "${MODULES:=}"                              # environment modules to load, e.g. "cuda/12.1 java/17"
-: "${TOKENIZER:=meta-llama/Llama-2-7b-hf}"    # gated; hf-internal-testing/llama-tokenizer is an ungated copy
+: "${TOKENIZER:=hf-internal-testing/llama-tokenizer}"   # ungated; tokenizer.model identical to meta-llama/Llama-2-7b-hf
 
 # ---- code, environments, outputs ----------------------------------------------------
 : "${TINYLLAVA:=$WORK/TinyLLaVA_Factory}"
