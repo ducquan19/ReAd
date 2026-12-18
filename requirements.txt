@@ -1,0 +1,28 @@
+# Training environment (Python 3.10 or 3.11). scripts/slurm/setup_env.sh installs it.
+#
+# TinyLLaVA Factory pins torch==2.0.1, so install it with --no-deps AFTER this file:
+#   pip install -r requirements.txt
+#   pip install --no-deps -e TinyLLaVA_Factory        # tested commit: 6c57c26
+# Everything below that TinyLLaVA also pins has TinyLLaVA's version, except torch/torchvision.
+# Do not loosen open_clip_torch: newer releases need torch>=2.6 and silently upgrade torch.
+torch==2.2.2
+torchvision==0.17.2
+transformers==4.40.1
+tokenizers==0.19.0
+huggingface_hub==0.25.2
+accelerate==0.27.2
+deepspeed==0.14.0
+peft==0.10.0
+sentencepiece==0.1.99
+protobuf<5
+numpy==1.26.4
+einops==0.6.1
+einops-exts==0.0.4
+shortuuid
+requests
+pillow
+tensorboard
+setuptools<70
+open_clip_torch==2.24.0
+pytest
+# Evaluation runs FARE's code (https://github.com/chs20/RobustVLM) in its own environment.

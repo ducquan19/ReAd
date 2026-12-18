@@ -1,0 +1,50 @@
+#!/bin/bash
+# Submit one step of the reproduction, from anywhere:
+#   bash scripts/slurm/submit.sh calib             1. evaluate CLIP and the released FARE^2
+#   bash scripts/slurm/submit.sh proxy             2. train TinyLLaVA ViT-L/14
+#   bash scripts/slurm/submit.sh smoke             3. GPU check with the real proxy
+#   bash scripts/slurm/submit.sh pilot             4. 50k images, eps 2, L_A summed vs averaged, then eval
+#   bash scripts/slurm/submit.sh full 2 [sum|mean] 5. full AdPO^2 (or 4), then eval
+#   bash scripts/slurm/submit.sh eval LABEL CKPT   evaluate any open_clip ViT-L-14 checkpoint
+# Extra sbatch options go in SBATCH_OPTS, e.g. SBATCH_OPTS="--gres=gpu:2 --cpus-per-task=16"
+# (applied to the main job only). Partition/account: SBATCH_PARTITION, SBATCH_ACCOUNT.
+# DRY=1 prints the commands without submitting.
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/config.sh"
+cd "$REPO"; mkdir -p logs/slurm
+
+sub() {  # sub VAR=value... -- sbatch args  -> prints the job id
+  local vars=(); while [ "$1" != -- ]; do vars+=("$1"); shift; done; shift
+  if [ "${DRY:-0}" = 1 ]; then echo "env ${vars[*]} sbatch $*" >&2; echo 0
+  else env "${vars[@]}" sbatch --parsable "$@"; fi
+}
+evaluate() {  # evaluate LABEL CKPT [sbatch args]
+  local l=$1 c=$2; shift 2
+  echo "eval $l: job $(sub LABEL="$l" CKPT="$c" -- "$@" -J "eval-$l" scripts/slurm/eval.sbatch)"
+}
+train() {  # train LABEL EPS EXTRA
+  local out="$RUNS/$1" id
+  # shellcheck disable=SC2086
+  id=$(sub OUT="$out" EPS="$2" EXTRA="$3" -- ${SBATCH_OPTS:-} -J "$1" scripts/slurm/train.sbatch)
+  echo "train $1: job $id -> $out"
+  evaluate "$1" "$out/final/openclip_visual.pt" --dependency="afterok:$id" --kill-on-invalid-dep=yes
+}
+
+case "${1:-}" in
+  calib)
+    [ "${DRY:-0}" = 1 ] || need "$FARE_DIR/fare_eps_2.pt"
+    evaluate CLIP openai; evaluate FARE2 "$FARE_DIR/fare_eps_2.pt" ;;
+  proxy) echo "proxy: job $(sub A=1 -- ${SBATCH_OPTS:-} scripts/slurm/proxy.sbatch)" ;;
+  smoke) echo "smoke: job $(sub A=1 -- ${SBATCH_OPTS:-} scripts/slurm/smoke.sbatch)" ;;
+  pilot) for r in sum mean; do
+           train "pilot_eps2_$r" 2 "--max_images 50000 --save_every 1000 --la_reduction $r"
+         done ;;
+  full)
+    case "${2:-}" in 2|4) ;; *) die "usage: submit.sh full 2|4 [sum|mean]" ;; esac
+    r=${3:-sum}; case "$r" in sum|mean) ;; *) die "the third argument is sum or mean" ;; esac
+    train "AdPO${2}_$r" "$2" "--la_reduction $r" ;;
+  eval)  [ $# -eq 3 ] || die "usage: submit.sh eval LABEL CKPT"
+         c=$3; [ "$c" = openai ] || c=$(realpath "$c"); evaluate "$2" "$c" ;;
+  *) sed -n '2,13p' "${BASH_SOURCE[0]}"; exit 1 ;;
+esac
+echo "watch: squeue -u \$USER ; logs: logs/slurm/ ; scores: python scripts/collect_results.py"
