@@ -1,8 +1,9 @@
 #!/bin/bash
 # LLaVA-1.5-7B evaluation of one encoder: array of 4 tasks x {clean, eps 2, eps 4}.
+# %1 = one task at a time: the cluster allows 2 running GPU jobs per user.
 # Submit through submit.sh (calib / eval). Variables: CKPT (absolute path or 'openai'), LABEL.
 #SBATCH --job-name=adpo-eval
-#SBATCH --array=0-11
+#SBATCH --array=0-11%1
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
 #SBATCH --gres=gpu:1
@@ -19,7 +20,7 @@ export EPS=${EPS_LIST[$((SLURM_ARRAY_TASK_ID % 3))]}
 [ "$EPS" != 0 ] || export ATTACK=none
 activate "$ENV_EVAL"; job_header
 [ "$CKPT" = openai ] || need "$CKPT"
-need "$DATA"
+need_eval_data "$TASKS"
 case "$TASKS" in coco|flickr30) command -v java >/dev/null || die "CIDEr needs java; add it to MODULES" ;; esac
 export CKPT DATA OUTDIR="$RESULTS/$LABEL"
 mkdir -p "$OUTDIR"

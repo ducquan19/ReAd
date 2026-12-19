@@ -41,7 +41,29 @@ export UV_PYTHON_INSTALL_DIR="$WORK/envs/python" TRITON_CACHE_DIR="$XDG_CACHE_HO
 export PYTHONUNBUFFERED=1 WANDB_MODE=disabled
 
 die() { echo "error: $*" >&2; exit 1; }
-need() { local p; for p in "$@"; do [ -e "$p" ] || die "missing $p (paths are set in scripts/slurm/config.sh)"; done; }
+need() {  # lists everything that is missing, then stops
+  local p bad=0
+  for p in "$@"; do [ -e "$p" ] || { echo "missing: $p" >&2; bad=1; }; done
+  [ "$bad" = 0 ] || die "paths are set in scripts/slurm/config.sh"
+}
+
+need_eval_data() {  # need_eval_data <task>...   every file eval_llava_robustvlm.sh passes for the task
+  local t f=()
+  for t in "$@"; do case "$t" in
+    coco) f+=("$DATA"/coco/{train2014,val2014} "$DATA"/coco/annotations/{karpathy_coco,captions_val2014}.json) ;;
+    flickr30) f+=("$DATA"/flickr30k/{flickr30k-images,karpathy_flickr30k.json,dataset_flickr30k_coco_style.json}) ;;
+    vqav2) f+=("$DATA"/coco/{train2014,val2014} \
+             "$DATA"/VQAv2/v2_OpenEnded_mscoco_{train,val}2014_questions.json "$DATA"/VQAv2/v2_mscoco_{train,val}2014_annotations.json) ;;
+    textvqa) f+=("$DATA"/textvqa/{train_images,{train,val}_{questions,annotations}_vqa_format.json}) ;;
+  esac; done
+  need "${f[@]}"
+}
+need_proxy_data() {
+  : "${PRETRAIN_JSON:=$LLAVA_DATA/text_files/blip_laion_cc_sbu_558k.json}" "${PRETRAIN_IMAGES:=$LLAVA_DATA/llava_pretrain/images}"
+  : "${FINETUNE_JSON:=$LLAVA_DATA/text_files/llava_v1_5_mix665k.json}" "${FINETUNE_IMAGES:=$LLAVA_DATA}"
+  export PRETRAIN_JSON PRETRAIN_IMAGES FINETUNE_JSON FINETUNE_IMAGES
+  need "$PRETRAIN_JSON" "$PRETRAIN_IMAGES" "$FINETUNE_JSON" "$FINETUNE_IMAGES"/{coco/train2017,gqa/images,ocr_vqa/images,textvqa/train_images,vg/VG_100K,vg/VG_100K_2}
+}
 
 activate() {  # activate <venv>
   if [ -n "$MODULES" ]; then

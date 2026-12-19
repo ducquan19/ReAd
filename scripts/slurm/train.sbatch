@@ -4,12 +4,14 @@
 #
 # 15 minutes before the time limit Slurm signals this script, which asks the trainer to save
 # and stop; the job then requeues itself and continues. A crash does not requeue.
+# Cluster limits: 2 GPUs and 12 CPUs per job. gpu04 is excluded: V100 has no bf16.
 #SBATCH --job-name=adpo-train
 #SBATCH --nodes=1
 #SBATCH --ntasks=1
-#SBATCH --gres=gpu:4
-#SBATCH --cpus-per-task=32
-#SBATCH --mem=128G
+#SBATCH --gres=gpu:2
+#SBATCH --cpus-per-task=12
+#SBATCH --mem=64G
+#SBATCH --exclude=gpu04
 #SBATCH --time=48:00:00
 #SBATCH --signal=B:USR1@900
 #SBATCH --requeue

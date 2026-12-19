@@ -48,9 +48,11 @@ Sửa đường dẫn một lần trong `scripts/slurm/config.sh` (ImageNet, COC
 ```bash
 # Login node, một lần
 bash scripts/slurm/setup_env.sh      # 2 môi trường: train (TinyLLaVA) và eval (RobustVLM)
-bash scripts/slurm/fetch_assets.sh   # tải model và checkpoint FARE; không tải dataset
+bash scripts/slurm/fetch_assets.sh   # tải model và checkpoint FARE
+nohup bash scripts/slurm/fetch_eval_data.sh > fetch_eval_data.log 2>&1 &   # dữ liệu đánh giá, khoảng 33 GB
 
 # Từng bước, xem kết quả bước trước rồi mới chạy bước sau
+bash scripts/slurm/submit.sh check         # 0. liệt kê dữ liệu/model còn thiếu, không nộp job
 bash scripts/slurm/submit.sh calib         # 1. CLIP và FARE² có sẵn: phải ra gần Table 1
 bash scripts/slurm/submit.sh proxy         # 2. train TinyLLaVA ViT-L/14
 bash scripts/slurm/submit.sh smoke         # 3. kiểm tra trên GPU với proxy thật, đo VRAM và thời gian
@@ -61,7 +63,8 @@ python scripts/collect_results.py          # bảng kết quả đặt cạnh s�
 ```
 
 - Xem trước lệnh mà không nộp job: thêm `DRY=1`.
-- Đổi tài nguyên: `SBATCH_OPTS="--gres=gpu:2 --cpus-per-task=16"`. Đổi partition: `SBATCH_PARTITION=...`. Số GPU phải là 1, 2, 4 hoặc 8.
+- Đổi tài nguyên: `SBATCH_OPTS="--gres=gpu:1 --cpus-per-task=6"`. Đổi partition: `SBATCH_PARTITION=...`. Số GPU phải là 1, 2, 4 hoặc 8.
+- **Giới hạn của cụm:** 2 GPU và 12 CPU mỗi job, 2 job GPU chạy cùng lúc, 48 giờ, quota `/media02` 160 GiB. Job vượt giới hạn bị hủy tự động.
 - **Resume:** trước giờ hết hạn 15 phút, job train tự lưu `resume.pt`, dừng và requeue. Nếu job lỗi, nộp lại đúng lệnh cũ để chạy tiếp. Không đổi số GPU hay cấu hình giữa chừng; trainer sẽ báo lỗi nếu bị đổi.
 
 Không dùng Slurm thì gọi trực tiếp `scripts/build_tinyllava_vitl.sh`, `scripts/train_adpo.sh`, `scripts/eval_llava_robustvlm.sh`. Unit test: `python -m pytest -q tests`.

@@ -1,12 +1,13 @@
 #!/bin/bash
 # Submit one step of the reproduction, from anywhere:
+#   bash scripts/slurm/submit.sh check             0. list missing data and models, submits nothing
 #   bash scripts/slurm/submit.sh calib             1. evaluate CLIP and the released FARE^2
 #   bash scripts/slurm/submit.sh proxy             2. train TinyLLaVA ViT-L/14
 #   bash scripts/slurm/submit.sh smoke             3. GPU check with the real proxy
 #   bash scripts/slurm/submit.sh pilot             4. 50k images, eps 2, L_A summed vs averaged, then eval
 #   bash scripts/slurm/submit.sh full 2 [sum|mean] 5. full AdPO^2 (or 4), then eval
 #   bash scripts/slurm/submit.sh eval LABEL CKPT   evaluate any open_clip ViT-L-14 checkpoint
-# Extra sbatch options go in SBATCH_OPTS, e.g. SBATCH_OPTS="--gres=gpu:2 --cpus-per-task=16"
+# Extra sbatch options go in SBATCH_OPTS, e.g. SBATCH_OPTS="--gres=gpu:1 --cpus-per-task=6"
 # (applied to the main job only). Partition/account: SBATCH_PARTITION, SBATCH_ACCOUNT.
 # DRY=1 prints the commands without submitting.
 set -euo pipefail
@@ -23,6 +24,7 @@ evaluate() {  # evaluate LABEL CKPT [sbatch args]
   echo "eval $l: job $(sub LABEL="$l" CKPT="$c" -- "$@" -J "eval-$l" scripts/slurm/eval.sbatch)"
 }
 train() {  # train LABEL EPS EXTRA
+  pre need "$PROXY" "$IMAGENET"; pre need_eval_data "${ALL_TASKS[@]}"
   local out="$RUNS/$1" id
   # shellcheck disable=SC2086
   id=$(sub OUT="$out" EPS="$2" EXTRA="$3" -- ${SBATCH_OPTS:-} -J "$1" scripts/slurm/train.sbatch)
@@ -30,12 +32,21 @@ train() {  # train LABEL EPS EXTRA
   evaluate "$1" "$out/final/openclip_visual.pt" --dependency="afterok:$id" --kill-on-invalid-dep=yes
 }
 
+ALL_TASKS=(coco flickr30 vqav2 textvqa)
+pre() { [ "${DRY:-0}" = 1 ] || "$@"; }   # paths are checked before a job is submitted
+
 case "${1:-}" in
+  check)
+    ok=0
+    ( need_eval_data "${ALL_TASKS[@]}"; need "$FARE_DIR/fare_eps_2.pt" "$ENV_EVAL/bin/python" ) && echo "calib: ready" || ok=1
+    ( need_proxy_data; need "$ENV_TRAIN/bin/python" ) && echo "proxy: ready" || ok=1
+    ( need "$IMAGENET" "$PROXY" ) && echo "smoke, pilot, full: ready" || ok=1
+    exit $ok ;;
   calib)
-    [ "${DRY:-0}" = 1 ] || need "$FARE_DIR/fare_eps_2.pt"
+    pre need "$FARE_DIR/fare_eps_2.pt"; pre need_eval_data "${ALL_TASKS[@]}"
     evaluate CLIP openai; evaluate FARE2 "$FARE_DIR/fare_eps_2.pt" ;;
-  proxy) echo "proxy: job $(sub A=1 -- ${SBATCH_OPTS:-} scripts/slurm/proxy.sbatch)" ;;
-  smoke) echo "smoke: job $(sub A=1 -- ${SBATCH_OPTS:-} scripts/slurm/smoke.sbatch)" ;;
+  proxy) pre need_proxy_data; echo "proxy: job $(sub A=1 -- ${SBATCH_OPTS:-} scripts/slurm/proxy.sbatch)" ;;
+  smoke) pre need "$PROXY" "$IMAGENET"; echo "smoke: job $(sub A=1 -- ${SBATCH_OPTS:-} scripts/slurm/smoke.sbatch)" ;;
   pilot) for r in sum mean; do
            train "pilot_eps2_$r" 2 "--max_images 50000 --save_every 1000 --la_reduction $r"
          done ;;
@@ -45,6 +56,6 @@ case "${1:-}" in
     train "AdPO${2}_$r" "$2" "--la_reduction $r" ;;
   eval)  [ $# -eq 3 ] || die "usage: submit.sh eval LABEL CKPT"
          c=$3; [ "$c" = openai ] || c=$(realpath "$c"); evaluate "$2" "$c" ;;
-  *) sed -n '2,13p' "${BASH_SOURCE[0]}"; exit 1 ;;
+  *) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 1 ;;
 esac
 echo "watch: squeue -u \$USER ; logs: logs/slurm/ ; scores: python scripts/collect_results.py"
