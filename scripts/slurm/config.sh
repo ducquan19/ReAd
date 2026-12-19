@@ -58,11 +58,14 @@ need_eval_data() {  # need_eval_data <task>...   every file eval_llava_robustvlm
   esac; done
   need "${f[@]}"
 }
+pretrain_done() { [ -f "$PROXY_DIR/tinyllava-openelm450m-clipL14-pretrain/connector/pytorch_model.bin" ]; }
 need_proxy_data() {
   : "${PRETRAIN_JSON:=$LLAVA_DATA/text_files/blip_laion_cc_sbu_558k.json}" "${PRETRAIN_IMAGES:=$LLAVA_DATA/llava_pretrain/images}"
   : "${FINETUNE_JSON:=$LLAVA_DATA/text_files/llava_v1_5_mix665k.json}" "${FINETUNE_IMAGES:=$LLAVA_DATA}"
   export PRETRAIN_JSON PRETRAIN_IMAGES FINETUNE_JSON FINETUNE_IMAGES
-  need "$PRETRAIN_JSON" "$PRETRAIN_IMAGES" "$FINETUNE_JSON" "$FINETUNE_IMAGES"/{coco/train2017,gqa/images,ocr_vqa/images,textvqa/train_images,vg/VG_100K,vg/VG_100K_2}
+  # the pretrain set may be deleted once build_tinyllava_vitl.sh has finished that stage
+  pretrain_done || need "$PRETRAIN_JSON" "$PRETRAIN_IMAGES"
+  need "$FINETUNE_JSON" "$FINETUNE_IMAGES"/{coco/train2017,gqa/images,ocr_vqa/images,textvqa/train_images,vg/VG_100K,vg/VG_100K_2}
 }
 
 activate() {  # activate <venv>

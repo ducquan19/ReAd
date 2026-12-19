@@ -50,6 +50,7 @@ Sửa đường dẫn một lần trong `scripts/slurm/config.sh` (ImageNet, COC
 bash scripts/slurm/setup_env.sh      # 2 môi trường: train (TinyLLaVA) và eval (RobustVLM)
 bash scripts/slurm/fetch_assets.sh   # tải model và checkpoint FARE
 nohup bash scripts/slurm/fetch_eval_data.sh > fetch_eval_data.log 2>&1 &   # dữ liệu đánh giá, khoảng 33 GB
+nohup bash scripts/slurm/fetch_llava_data.sh > fetch_llava_data.log 2>&1 & # dữ liệu train proxy, thêm khoảng 48 GB
 
 # Từng bước, xem kết quả bước trước rồi mới chạy bước sau
 bash scripts/slurm/submit.sh check         # 0. liệt kê dữ liệu/model còn thiếu, không nộp job
