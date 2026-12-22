@@ -60,6 +60,7 @@ bash scripts/slurm/submit.sh smoke         # 3. kiểm tra trên GPU với proxy
 bash scripts/slurm/submit.sh pilot         # 4. 50k ảnh, L_A lấy tổng và lấy trung bình, tự đánh giá
 bash scripts/slurm/submit.sh full 2 sum    # 5. AdPO² đầy đủ (4 = AdPO⁴; sum hoặc mean theo pilot)
 
+bash scripts/slurm/rescore.sh             # lấy lại điểm COCO/Flickr của job đánh giá lỗi ở SPICE (bản cũ)
 python scripts/collect_results.py          # bảng kết quả đặt cạnh số của paper
 ```
 
@@ -81,4 +82,3 @@ Không dùng Slurm thì gọi trực tiếp `scripts/build_tinyllava_vitl.sh`, `
 | AdPO⁴ | 109.2 / 65.3 / 47.8 | 65.7 / 33.8 / 24.1 | 30.0 / 16.0 / 10.1 | 70.0 / 41.1 / 32.4 |
 
 Số FARE² trong paper trùng với số công bố trong repo RobustVLM, nên dùng checkpoint có sẵn của tác giả FARE (bước `calib`) để kiểm tra khâu đánh giá, không cần train lại.
-  

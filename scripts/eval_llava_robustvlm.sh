@@ -13,8 +13,12 @@ TASKS=${TASKS:-coco flickr30 vqav2 textvqa}
 OUTDIR=${OUTDIR:-./results}
 D=${DATA:-/data}
 EVAL=(); for t in $TASKS; do EVAL+=("--eval_$t"); done
+# RobustVLM asserts eps >= 1 even without an attack; the value is not used then
+[ "$ATTACK" != none ] || EPS=2
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-python -m vlm_eval.run_evaluation \
+# = python -m vlm_eval.run_evaluation, with CIDEr scored without SPICE (see robustvlm_run.py)
+python "$HERE/robustvlm_run.py" \
   "${EVAL[@]}" \
   --attack $ATTACK --eps $EPS --steps 100 --mask_out none \
   --vision_encoder_pretrained $CKPT \
