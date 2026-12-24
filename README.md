@@ -51,11 +51,13 @@ bash scripts/slurm/setup_env.sh      # 2 môi trường: train (TinyLLaVA) và e
 bash scripts/slurm/fetch_assets.sh   # tải model và checkpoint FARE
 nohup bash scripts/slurm/fetch_eval_data.sh > fetch_eval_data.log 2>&1 &   # dữ liệu đánh giá, khoảng 33 GB
 nohup bash scripts/slurm/fetch_llava_data.sh > fetch_llava_data.log 2>&1 & # dữ liệu train proxy, thêm khoảng 48 GB
+huggingface-cli login                # ImageNet: chấp nhận điều khoản ở huggingface.co/datasets/timm/imagenet-1k-wds trước
 
 # Từng bước, xem kết quả bước trước rồi mới chạy bước sau
 bash scripts/slurm/submit.sh check         # 0. liệt kê dữ liệu/model còn thiếu, không nộp job
 bash scripts/slurm/submit.sh calib         # 1. CLIP và FARE² có sẵn: phải ra gần Table 1
 bash scripts/slurm/submit.sh proxy         # 2. train TinyLLaVA ViT-L/14
+bash scripts/slurm/submit.sh imagenet      #    ImageNet train ở 224 px, job CPU (~43 GB); cần cho bước 3 trở đi
 bash scripts/slurm/submit.sh smoke         # 3. kiểm tra trên GPU với proxy thật, đo VRAM và thời gian
 bash scripts/slurm/submit.sh pilot         # 4. 50k ảnh, L_A lấy tổng và lấy trung bình, tự đánh giá
 bash scripts/slurm/submit.sh full 2 sum    # 5. AdPO² đầy đủ (4 = AdPO⁴; sum hoặc mean theo pilot)

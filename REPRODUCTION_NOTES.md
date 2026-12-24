@@ -32,6 +32,7 @@ Nguồn: arXiv:2504.01735 v1 và bản ICLR 2026 trên OpenReview (có Appendix 
 | L_A | tổng theo token rồi lấy trung bình batch (Eq. 6 ghi tổng) | bám công thức | `--la_reduction {sum,mean}` |
 | Độ phân giải | 224 px, như FARE; LLaVA dùng 224 px khi nạp checkpoint open_clip | FARE/RobustVLM làm như vậy | — |
 | Checkpoint TinyLLaVA | tự train bằng TinyLLaVA Factory (recipe OpenELM, chỉ đổi vision tower) | checkpoint công khai dùng ViT-B/16 | `scripts/build_tinyllava_vitl.sh` |
+| Lưu ImageNet | ảnh đã qua Resize(224, bicubic) + CenterCrop(224), lưu JPEG chất lượng 95, không giảm kênh màu (4:4:4) | giữ quota (~43 GB thay vì 146 GB); hình học khớp torchvision từng pixel; nén lại gây sai lệch trung bình 1,8/255 (PSNR 40 dB, đo trên COCO), nhỏ hơn eps = 2/255 nhưng cùng bậc; lưu không mất dữ liệu cần 90–100 GB, vượt quota | `QUALITY=` khi nộp `imagenet` |
 | Giao thức APGD | `ensemble` của RobustVLM (có thể đổi sang `apgd`) | paper viết "100-step APGD, following [85, 86]" | `ATTACK=` |
 
 **Chiều của λ.** Bản arXiv tự mâu thuẫn: Sec. 3.4 và Sec. 4.4 nói ngược nhau về việc tăng λ có lợi cho clean hay cho robust. Bản ICLR chỉ nói kết quả tốt nhất ở quanh λ = 1. Nên quét λ ∈ {0.5, 1, 1.5} nếu kết quả lệch.

@@ -3,6 +3,7 @@
 #   bash scripts/slurm/submit.sh check             0. list missing data and models, submits nothing
 #   bash scripts/slurm/submit.sh calib             1. evaluate CLIP and the released FARE^2
 #   bash scripts/slurm/submit.sh proxy             2. train TinyLLaVA ViT-L/14
+#   bash scripts/slurm/submit.sh imagenet          download ImageNet train (CPU job), needed from step 3
 #   bash scripts/slurm/submit.sh smoke             3. GPU check with the real proxy
 #   bash scripts/slurm/submit.sh pilot             4. 50k images, eps 2, L_A summed vs averaged, then eval
 #   bash scripts/slurm/submit.sh full 2 [sum|mean] 5. full AdPO^2 (or 4), then eval
@@ -46,6 +47,10 @@ case "${1:-}" in
     pre need "$FARE_DIR/fare_eps_2.pt"; pre need_eval_data "${ALL_TASKS[@]}"
     evaluate CLIP openai; evaluate FARE2 "$FARE_DIR/fare_eps_2.pt" ;;
   proxy) pre need_proxy_data; echo "proxy: job $(sub A=1 -- ${SBATCH_OPTS:-} scripts/slurm/proxy.sbatch)" ;;
+  imagenet)
+    [ ! -d "$IMAGENET" ] || die "$IMAGENET is already there"
+    pre bash -c 'source scripts/slurm/config.sh; activate "$ENV_TRAIN"; python -m scripts.prepare_imagenet --check'
+    echo "imagenet: job $(sub A=1 -- scripts/slurm/imagenet.sbatch)" ;;
   smoke) pre need "$PROXY" "$IMAGENET"; echo "smoke: job $(sub A=1 -- ${SBATCH_OPTS:-} scripts/slurm/smoke.sbatch)" ;;
   pilot) for r in sum mean; do
            train "pilot_eps2_$r" 2 "--max_images 50000 --save_every 1000 --la_reduction $r"
@@ -56,6 +61,6 @@ case "${1:-}" in
     train "AdPO${2}_$r" "$2" "--la_reduction $r" ;;
   eval)  [ $# -eq 3 ] || die "usage: submit.sh eval LABEL CKPT"
          c=$3; [ "$c" = openai ] || c=$(realpath "$c"); evaluate "$2" "$c" ;;
-  *) sed -n '2,14p' "${BASH_SOURCE[0]}"; exit 1 ;;
+  *) sed -n '2,15p' "${BASH_SOURCE[0]}"; exit 1 ;;
 esac
 echo "watch: squeue -u \$USER ; logs: logs/slurm/ ; scores: python scripts/collect_results.py"
