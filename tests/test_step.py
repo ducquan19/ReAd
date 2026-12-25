@@ -1,5 +1,6 @@
 """End-to-end check of one AdPO step on a tiny random TinyLLaVA stand-in."""
 import copy
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -21,7 +22,7 @@ def _setup(seed=0):
 
 
 CFG = SimpleNamespace(eps=4.0, pgd_steps=3, pgd_stepsize=1.0, beta=0.1, lam=1.0,
-                      pref_loss="dpo", la_reduction="sum")
+                      pref_loss="dpo", la_kind="dft", la_reduction="sum")
 QS = ["What is the content of the image?", "Describe the image in detail.", "What does it show?"]
 
 
@@ -36,6 +37,10 @@ def test_batched_logps_match_single():
                             for i in range(3)])
     assert torch.allclose(batch, single, atol=1e-4), (batch, single)
     assert n.tolist() == [3, 2, 5]
+    with torch.no_grad():
+        s2, n2, tok, mask = adapter.response_logps(x, QS, resp, per_token=True)
+    assert torch.allclose(tok.sum(-1), batch, atol=1e-5) and torch.equal(mask.sum(-1), n)
+    assert (tok[~mask] == 0).all() and (tok[mask] < 0).all()
 
 
 def test_generate_is_left_padding_invariant():
@@ -83,3 +88,33 @@ def test_lr_schedule():
     assert lr_at(0, 1.0, 10, 100) == pytest.approx(0.1)
     assert lr_at(9, 1.0, 10, 100) == pytest.approx(1.0)
     assert lr_at(100, 1.0, 10, 100) == pytest.approx(0.0, abs=1e-9)
+
+
+def test_gradient_probe_is_side_effect_free():
+    from adpo.diagnostics import gradient_probe
+    model, adapter, f = _setup()
+    x = torch.rand(3, 3, 32, 32)
+    torch.manual_seed(5)
+    state = torch.get_rng_state()
+    res = gradient_probe(adapter, f, x, QS, CFG, seed=0)
+    assert torch.equal(torch.get_rng_state(), state)
+    assert all(p.grad is None for p in adapter.policy_tower.parameters())
+    s = res["summary"]
+    for k in ("rho", "norm_g_cl", "norm_g_adv", "cos_dP_dA", "ratio_dP_lam_dA", "u", "pio_coef"):
+        assert math.isfinite(s[k]), (k, s)
+    assert -1 - 1e-5 <= s["cos_dP_dA"] <= 1 + 1e-5 and 0 < s["pio_coef"] < CFG.beta
+    assert len(res["rows"]) == 3
+    # same seed -> same probe
+    assert gradient_probe(adapter, f, x, QS, CFG, seed=0)["summary"]["rho"] == pytest.approx(s["rho"])
+
+
+def test_aio_only_step():
+    model, adapter, f = _setup()
+    cfg = SimpleNamespace(**{**vars(CFG), "pref_loss": "none"})
+    loss, st = adpo_step(adapter, f, torch.rand(3, 3, 32, 32), QS, cfg)
+    assert st["L_P"] == 0 and loss.item() == pytest.approx(st["L_A"]) and "reward_acc" not in st
+    loss.backward()
+    assert any(p.grad is not None and p.grad.abs().sum() > 0 for p in adapter.policy_tower.parameters())
+    with pytest.raises(ValueError):
+        adpo_step(adapter, f, torch.rand(3, 3, 32, 32), QS,
+                  SimpleNamespace(**{**vars(cfg), "lam": 0.0}))

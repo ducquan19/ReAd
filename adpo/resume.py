@@ -21,7 +21,7 @@ from torch.utils.data import DistributedSampler
 
 # settings that may differ between the jobs of one run without changing the result
 _FREE = {"out_dir", "num_workers", "log_every", "save_every", "resume_every", "grad_ckpt",
-         "imagenet_train"}
+         "imagenet_train", "diag_every", "diag_images", "log_pairs"}
 
 
 class ResumableSampler(DistributedSampler):

@@ -3,7 +3,7 @@
 The adapter hides the LVLM behind four operations that the training loop needs:
 
 * ``generate(x01, questions)``: greedy answers, returned as token ids (on-policy).
-* ``response_logps(x01, questions, response_ids)``: sum of log-probs of the given
+* ``response_logps(x01, questions, response_ids[, per_token])``: sum of log-probs of the given
   answer tokens, conditioned on image + prompt (teacher forcing).
 * ``use_tower("policy" | "ref")``: swap the vision tower between the encoder being
   trained (phi) and a frozen copy of the original one (phi_org == reference model).
@@ -189,9 +189,14 @@ class TinyLLaVAAdapter:
 
     # ----------------------------------------------------------------- scoring
     def response_logps(
-        self, x01: torch.Tensor, questions: List[str], responses: List[torch.Tensor]
-    ) -> Tuple[torch.Tensor, torch.Tensor]:
-        """Return (sum log p(response | image, prompt) [B], n_response_tokens [B])."""
+        self, x01: torch.Tensor, questions: List[str], responses: List[torch.Tensor],
+        per_token: bool = False,
+    ) -> Tuple[torch.Tensor, ...]:
+        """Return (sum log p(response | image, prompt) [B], n_response_tokens [B]).
+
+        With ``per_token=True`` also return the token log-probs [B, T] (0 outside the
+        answer) and the answer mask [B, T], needed by the DFT-weighted L_A.
+        """
         seqs, labs = [], []
         for q, r in zip(questions, responses):
             p = self.prompt_builder(q)
@@ -219,6 +224,8 @@ class TinyLLaVAAdapter:
         tok_logp = tok_logp * mask
         if not torch.isfinite(tok_logp).all():
             raise FloatingPointError("non-finite log-probs from the LVLM")
+        if per_token:
+            return tok_logp.sum(-1), mask.sum(-1), tok_logp, mask
         return tok_logp.sum(-1), mask.sum(-1)
 
     def decode(self, ids: torch.Tensor) -> str:

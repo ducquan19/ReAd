@@ -5,8 +5,9 @@
 #   bash scripts/slurm/submit.sh proxy             2. train TinyLLaVA ViT-L/14
 #   bash scripts/slurm/submit.sh imagenet          download ImageNet train (CPU job), needed from step 3
 #   bash scripts/slurm/submit.sh smoke             3. GPU check with the real proxy
-#   bash scripts/slurm/submit.sh pilot             4. 50k images, eps 2, L_A summed vs averaged, then eval
-#   bash scripts/slurm/submit.sh full 2 [sum|mean] 5. full AdPO^2 (or 4), then eval
+#   bash scripts/slurm/submit.sh pilot [dft|sft|aio]...  4. 50k images, eps 2, one run per variant
+#                                                    (default dft; aio = AIO only, no PIO), then eval
+#   bash scripts/slurm/submit.sh full [dft|sft]      5. full AdPO (eps 2, as in the ICLR paper), then eval
 #   bash scripts/slurm/submit.sh eval LABEL CKPT   evaluate any open_clip ViT-L-14 checkpoint
 # Extra sbatch options go in SBATCH_OPTS, e.g. SBATCH_OPTS="--gres=gpu:1 --cpus-per-task=6"
 # (applied to the main job only). Partition/account: SBATCH_PARTITION, SBATCH_ACCOUNT.
@@ -52,13 +53,15 @@ case "${1:-}" in
     pre bash -c 'source scripts/slurm/config.sh; activate "$ENV_TRAIN"; python -m scripts.prepare_imagenet --check'
     echo "imagenet: job $(sub A=1 -- scripts/slurm/imagenet.sbatch)" ;;
   smoke) pre need "$PROXY" "$IMAGENET"; echo "smoke: job $(sub A=1 -- ${SBATCH_OPTS:-} scripts/slurm/smoke.sbatch)" ;;
-  pilot) for r in sum mean; do
-           train "pilot_eps2_$r" 2 "--max_images 50000 --save_every 1000 --la_reduction $r"
+  pilot) shift; kinds=("${@:-dft}")
+         for k in "${kinds[@]}"; do case "$k" in dft|sft|aio) ;; *) die "pilot variant is dft, sft or aio, not $k" ;; esac; done
+         for k in "${kinds[@]}"; do
+           case "$k" in aio) x="--la_kind dft --pref_loss none" ;; *) x="--la_kind $k" ;; esac
+           train "pilot_eps2_$k" 2 "--max_images 50000 --save_every 1000 $x"
          done ;;
   full)
-    case "${2:-}" in 2|4) ;; *) die "usage: submit.sh full 2|4 [sum|mean]" ;; esac
-    r=${3:-sum}; case "$r" in sum|mean) ;; *) die "the third argument is sum or mean" ;; esac
-    train "AdPO${2}_$r" "$2" "--la_reduction $r" ;;
+    k=${2:-dft}; case "$k" in dft|sft) ;; *) die "usage: submit.sh full [dft|sft]" ;; esac
+    train "AdPO2_$k" 2 "--la_kind $k" ;;
   eval)  [ $# -eq 3 ] || die "usage: submit.sh eval LABEL CKPT"
          c=$3; [ "$c" = openai ] || c=$(realpath "$c"); evaluate "$2" "$c" ;;
   *) sed -n '2,15p' "${BASH_SOURCE[0]}"; exit 1 ;;

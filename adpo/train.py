@@ -6,10 +6,11 @@ One optimisation step on a batch of clean images x:
   3. y_w      = policy LVLM answer on x      (greedy, prompt from the 18 templates)
      y_l      = policy LVLM answer on x_adv  (same prompt)
   4. L_P      = DPO(  log pi(y_w|x) - log ref(y_w|x)  vs  log pi(y_l|x_adv) - log ref(y_l|x_adv) )
-     L_A      = -log pi(y_w | x_adv)          (answer tokens only)
+     L_A      = -sum_t sg(p_t) log p_t,  p_t = pi(y_w^t | x_adv)   (DFT, ICLR Eq. 7;
+                --la_kind sft gives the plain NLL of arXiv v1)
   5. loss     = L_P + lambda * L_A ; update phi only.
 
-Paper settings (Sec. 4): ImageNet images without labels, eps in {2,4}/255,
+Paper settings (Sec. 4): ImageNet images without labels, eps 2/255 (ICLR version),
 10-step PGD, AdamW lr 1e-5 wd 1e-4, 2 epochs, batch 128, beta 0.1, lambda 1.
 Unstated details are flagged as ASSUMPTION in the help strings and in
 REPRODUCTION_NOTES.md.
@@ -25,7 +26,7 @@ import math
 import os
 import random
 import time
-from typing import Dict, List, Tuple
+from typing import Dict, List, Optional, Tuple
 
 import torch
 import torch.distributed as dist
@@ -33,7 +34,8 @@ from torch.utils.data import DataLoader
 
 from .attack import pgd_feature_attack
 from .encoders import FeatureFn
-from .losses import adversarial_nll, preference_loss
+from .diagnostics import gradient_probe, pair_stats
+from .losses import adversarial_loss, preference_coef, preference_loss
 from .prompts import sample_prompts
 from .resume import (ResumableSampler, load_resume, run_signature, save_resume, step_seed,
                      stop_requested, trim_log)
@@ -41,9 +43,12 @@ from .resume import (ResumableSampler, load_resume, run_signature, save_resume, 
 
 # --------------------------------------------------------------------------- core
 def adpo_step(adapter, feature_fn: FeatureFn, x01: torch.Tensor, questions: List[str],
-              cfg) -> Tuple[torch.Tensor, Dict[str, float]]:
+              cfg, keep: Optional[Dict] = None) -> Tuple[torch.Tensor, Dict[str, float]]:
     """Compute the AdPO loss for one micro-batch. Gradients flow only into the
-    policy vision tower. Returns (loss, stats)."""
+    policy vision tower. Returns (loss, stats). ``keep`` (a dict) receives y_w and y_l.
+
+    cfg.pref_loss == "none" drops L_P (AIO only, the decisive experiment of ReAdPO T0);
+    y_l is still generated so that the pair statistics stay comparable."""
     device = adapter.device
     x01 = x01.to(device, non_blocking=True)
 
@@ -59,20 +64,33 @@ def adpo_step(adapter, feature_fn: FeatureFn, x01: torch.Tensor, questions: List
         y_w = adapter.generate(x01, questions)
         y_l = adapter.generate(x_adv, questions)
 
+    use_pref = cfg.pref_loss != "none"
+    if not use_pref and cfg.lam <= 0:
+        raise ValueError("pref_loss none needs lam > 0")
+    tok_w_adv = mask_w = coef = None
     with adapter.use_tower("policy"):
-        pol_w, n_w = adapter.response_logps(x01, questions, y_w)
-        pol_l, _ = adapter.response_logps(x_adv, questions, y_l)
-        pol_w_adv = None
+        if use_pref:
+            pol_w, _ = adapter.response_logps(x01, questions, y_w)
+            pol_l, _ = adapter.response_logps(x_adv, questions, y_l)
+        l_a = torch.zeros((), device=device)
         if cfg.lam > 0:
-            pol_w_adv, _ = adapter.response_logps(x_adv, questions, y_w)
-    with torch.no_grad(), adapter.use_tower("ref"):
-        ref_w, _ = adapter.response_logps(x01, questions, y_w)
-        ref_l, _ = adapter.response_logps(x_adv, questions, y_l)
-
-    l_p, pstats = preference_loss(pol_w, pol_l, ref_w, ref_l, beta=cfg.beta, kind=cfg.pref_loss)
-    l_a = adversarial_nll(pol_w_adv, n_w, cfg.la_reduction) if pol_w_adv is not None \
-        else torch.zeros((), device=device)
+            _, _, tok_w_adv, mask_w = adapter.response_logps(x_adv, questions, y_w, per_token=True)
+            l_a = adversarial_loss(tok_w_adv, mask_w, cfg.la_kind, cfg.la_reduction)
+    pstats: Dict[str, float] = {}
+    l_p = torch.zeros((), device=device)
+    if use_pref:
+        with torch.no_grad(), adapter.use_tower("ref"):
+            ref_w, _ = adapter.response_logps(x01, questions, y_w)
+            ref_l, _ = adapter.response_logps(x_adv, questions, y_l)
+        l_p, pstats = preference_loss(pol_w, pol_l, ref_w, ref_l, beta=cfg.beta, kind=cfg.pref_loss)
+        with torch.no_grad():
+            coef = preference_coef((pol_w - ref_w) - (pol_l - ref_l), cfg.beta, cfg.pref_loss)
+            pstats["pio_coef"] = coef.mean().item()
+            pstats["sigma_neg_u"] = (coef.mean() / cfg.beta).item() if cfg.pref_loss == "dpo" \
+                else float("nan")
     loss = l_p + cfg.lam * l_a
+    if keep is not None:
+        keep.update(y_w=y_w, y_l=y_l)
 
     with torch.no_grad():
         f_adv = feature_fn(adapter.policy_tower, x_adv)
@@ -89,6 +107,7 @@ def adpo_step(adapter, feature_fn: FeatureFn, x01: torch.Tensor, questions: List
         # preference pairs remain as the encoder becomes robust
         "frac_identical_pairs": same / len(y_w),
         **pstats,
+        **pair_stats(y_w, y_l, tok_w_adv, mask_w, coef, cfg),
     }
     return loss, stats
 
@@ -124,9 +143,13 @@ def build_args(argv=None):
     # objective (Eq. 5-7)
     ap.add_argument("--beta", type=float, default=0.1, help="paper: 0.1")
     ap.add_argument("--lam", type=float, default=1.0, help="paper: 1")
-    ap.add_argument("--pref_loss", default="dpo", choices=["dpo", "ipo"])
+    ap.add_argument("--pref_loss", default="dpo", choices=["dpo", "ipo", "none"],
+                    help="none = AIO only (decisive experiment of ReAdPO T0)")
+    ap.add_argument("--la_kind", default="dft", choices=["dft", "sft"],
+                    help="L_A: dft = ICLR Eq. 7 (token log-probs weighted by sg(prob)); "
+                         "sft = plain NLL (arXiv v1, ICLR Table 12 ablation)")
     ap.add_argument("--la_reduction", default="sum", choices=["sum", "mean"],
-                    help="Eq. 6 sums over answer tokens")
+                    help="Eq. 7 sums over answer tokens; mean divides by the answer length")
     # generation
     ap.add_argument("--prompt_mode", default="random", choices=["random", "fixed"],
                     help="ASSUMPTION: uniform choice among the 18 Appendix-B templates")
@@ -147,6 +170,12 @@ def build_args(argv=None):
     ap.add_argument("--save_every", type=int, default=2000)
     ap.add_argument("--resume_every", type=int, default=200,
                     help="overwrite out_dir/resume.pt every N steps")
+    # diagnostics (do not change training; see adpo/diagnostics.py)
+    ap.add_argument("--diag_every", type=int, default=100,
+                    help="gradient probe every N steps (and before step 1); 0 = off")
+    ap.add_argument("--diag_images", type=int, default=8, help="fixed images for the probe")
+    ap.add_argument("--log_pairs", type=int, default=4,
+                    help="decoded (y_w, y_l) pairs written to pairs.jsonl at each log step")
     return ap.parse_args(argv)
 
 
@@ -221,10 +250,26 @@ def main(argv=None):
         step, epoch, batches_in_epoch = ck["step"], ck["epoch"], ck["batches_in_epoch"]
         seconds = ck["seconds"]
     log_path = os.path.join(args.out_dir, "log.jsonl")
+    probe_path = os.path.join(args.out_dir, "probe.jsonl")
+    pairs_path = os.path.join(args.out_dir, "pairs.jsonl")
+    probe_x = probe_q = None
+    if rank == 0 and args.diag_every > 0:
+        n = min(args.diag_images, len(ds))
+        probe_x = torch.stack([ds[i] for i in range(n)])
+        probe_q = sample_prompts(n, args.prompt_mode, random.Random(args.seed))
+
+    def probe():
+        res = gradient_probe(adapter, feature_fn, probe_x, probe_q, args, seed=args.seed)
+        res = {"step": step, **res}
+        print(json.dumps({"probe_step": step, **{k: round(v, 5) if isinstance(v, float) else v
+                                                 for k, v in res["summary"].items()}}), flush=True)
+        with open(probe_path, "a") as f:
+            f.write(json.dumps(res) + "\n")
 
     if rank == 0:
         os.makedirs(args.out_dir, exist_ok=True)
-        trim_log(log_path, step)
+        for p in (log_path, probe_path, pairs_path):
+            trim_log(p, step)
         with open(os.path.join(args.out_dir, "args.json"), "w") as f:
             json.dump(vars(args) | {"total_steps": total_steps, "warmup": warmup, "accum": accum,
                                     "world": world, "n_images": len(ds)}, f, indent=2)
@@ -237,6 +282,8 @@ def main(argv=None):
     sampler.start = batches_in_epoch * args.micro_batch
     it = iter(dl)
     adapter.policy_tower.train()
+    if probe_x is not None and step == 0:
+        probe()
     while step < total_steps:
         for g in opt.param_groups:
             g["lr"] = lr_at(step, args.lr, warmup, total_steps)
@@ -244,7 +291,8 @@ def main(argv=None):
         rng = random.Random(step_seed(args.seed, rank, step))  # prompt choice
         opt.zero_grad(set_to_none=True)
         agg: Dict[str, float] = {}
-        for _ in range(accum):
+        log_now = rank == 0 and (((step + 1) % args.log_every == 0) or step == 0)
+        for mi in range(accum):
             try:
                 x = next(it)
             except StopIteration:
@@ -255,7 +303,13 @@ def main(argv=None):
                 x = next(it)
             batches_in_epoch += 1
             questions = sample_prompts(x.shape[0], args.prompt_mode, rng)
-            loss, stats = adpo_step(adapter, feature_fn, x, questions, args)
+            keep = {} if (log_now and mi == accum - 1 and args.log_pairs > 0) else None
+            loss, stats = adpo_step(adapter, feature_fn, x, questions, args, keep)
+            if keep:
+                with open(pairs_path, "a") as f:
+                    for q, a, b in list(zip(questions, keep["y_w"], keep["y_l"]))[:args.log_pairs]:
+                        f.write(json.dumps({"step": step + 1, "q": q, "y_w": adapter.decode(a),
+                                            "y_l": adapter.decode(b)}) + "\n")
             (loss / accum).backward()
             for k, v in stats.items():
                 agg[k] = agg.get(k, 0.0) + v / accum
@@ -272,6 +326,8 @@ def main(argv=None):
                   flush=True)
             with open(log_path, "a") as f:
                 f.write(json.dumps(agg) + "\n")
+        if probe_x is not None and step % args.diag_every == 0:
+            probe()
         if rank == 0 and step % args.save_every == 0:
             _save(adapter, base_proj_w, args.out_dir, f"step_{step}")
         if rank == 0 and step == total_steps:

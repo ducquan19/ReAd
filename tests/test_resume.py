@@ -101,3 +101,15 @@ def test_sampler_skips_to_start():
     full = list(s)
     s.start = 4
     assert list(s) == full[4:]
+
+
+def test_diagnostics_do_not_change_training(run, tmp_path):
+    plain = _final(run(tmp_path / "plain", "--diag_every", "0", "--log_pairs", "0"))
+    out = run(tmp_path / "diag", "--diag_every", "2", "--diag_images", "3")
+    assert all(torch.equal(v, _final(out)[k]) for k, v in plain.items())
+    probes = [json.loads(l) for l in open(out / "probe.jsonl")]
+    assert [p["step"] for p in probes] == [0, 2, 4, 6] and len(probes[0]["rows"]) == 3
+    pairs = [json.loads(l) for l in open(out / "pairs.jsonl")]
+    assert {p["step"] for p in pairs} == {1, 2, 3, 4, 5, 6} and all("y_l" in p for p in pairs)
+    log = [json.loads(l) for l in open(out / "log.jsonl")]
+    assert all(k in log[0] for k in ("prefix_frac", "conflict_tok_frac", "sigma_neg_u", "p_min_adv"))

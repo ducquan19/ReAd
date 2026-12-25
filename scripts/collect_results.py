@@ -1,4 +1,4 @@
-"""Print the LLaVA-1.5-7B scores under results/ next to Table 1 of the paper.
+"""Print the LLaVA-1.5-7B scores under results/ next to Table 1 of the paper (ICLR 2026).
 
   python scripts/collect_results.py [results_dir]        (standard library only)
 """
@@ -12,8 +12,8 @@ PAPER = {  # clean, 2/255, 4/255
     "CLIP": [(115.5, 4.0, 3.1), (77.5, 1.6, 1.0), (37.1, 0.5, 0.0), (74.5, 2.9, 0.0)],
     "FARE2": [(109.9, 53.6, 31.0), (71.1, 29.5, 17.5), (31.9, 14.7, 9.1), (71.7, 34.9, 23.0)],
     "FARE4": [(102.4, 57.1, 40.9), (61.6, 31.4, 22.8), (27.6, 15.8, 10.9), (68.3, 40.7, 30.5)],
-    "AdPO2": [(114.3, 62.7, 40.7), (73.8, 32.4, 18.1), (32.2, 16.5, 10.2), (71.9, 34.1, 23.1)],
-    "AdPO4": [(109.2, 65.3, 47.8), (65.7, 33.8, 24.1), (30.0, 16.0, 10.1), (70.0, 41.1, 32.4)],
+    # ICLR 2026 Table 1: a single AdPO model trained at eps 2/255
+    "AdPO2": [(115.3, 68.9, 47.6), (75.9, 38.6, 27.9), (35.5, 24.2, 17.6), (73.6, 52.3, 37.6)],
 }
 
 
@@ -41,7 +41,7 @@ def main(root):
     print("clean / 2/255 / 4/255   (COCO, Flickr30k: CIDEr; TextVQA, VQAv2: accuracy)")
     for label in labels:
         got = scores(os.path.join(root, label))
-        ref = PAPER.get(label.split("_")[0])  # AdPO2_sum -> AdPO2; pilots have no reference
+        ref = PAPER.get(label.split("_")[0])  # AdPO2_dft -> AdPO2; pilots have no reference
         print(f"\n{label}")
         for i, task in enumerate(TASKS):
             ours = " / ".join(f"{got[task, e]:5.1f}" if (task, e) in got else "    -" for e in (0, 2, 4))

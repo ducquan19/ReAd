@@ -59,8 +59,8 @@ bash scripts/slurm/submit.sh calib         # 1. CLIP và FARE² có sẵn: phả
 bash scripts/slurm/submit.sh proxy         # 2. train TinyLLaVA ViT-L/14
 bash scripts/slurm/submit.sh imagenet      #    ImageNet train ở 224 px, job CPU (~43 GB); cần cho bước 3 trở đi
 bash scripts/slurm/submit.sh smoke         # 3. kiểm tra trên GPU với proxy thật, đo VRAM và thời gian
-bash scripts/slurm/submit.sh pilot         # 4. 50k ảnh, L_A lấy tổng và lấy trung bình, tự đánh giá
-bash scripts/slurm/submit.sh full 2 sum    # 5. AdPO² đầy đủ (4 = AdPO⁴; sum hoặc mean theo pilot)
+bash scripts/slurm/submit.sh pilot         # 4. 50k ảnh, ε = 2, L_A kiểu DFT, tự đánh giá ("dft aio": thêm bản chỉ AIO; "sft": NLL thường)
+bash scripts/slurm/submit.sh full          # 5. AdPO đầy đủ ở ε = 2 như bản ICLR (full sft = L_A kiểu arXiv v1)
 
 bash scripts/slurm/rescore.sh             # lấy lại điểm COCO/Flickr của job đánh giá lỗi ở SPICE (bản cũ)
 python scripts/collect_results.py          # bảng kết quả đặt cạnh số của paper
@@ -73,14 +73,26 @@ python scripts/collect_results.py          # bảng kết quả đặt cạnh s�
 
 Không dùng Slurm thì gọi trực tiếp `scripts/build_tinyllava_vitl.sh`, `scripts/train_adpo.sh`, `scripts/eval_llava_robustvlm.sh`. Unit test: `python -m pytest -q tests`.
 
-`log.jsonl` ghi lại `L_P`, `L_A`, `reward_acc`, `reward_margin`, độ dài câu trả lời, độ tương đồng cosine của feature, và `frac_identical_pairs` (tỉ lệ cặp có y_w trùng hệt y_l). Chỉ số cuối dùng để kiểm tra giả thuyết "cặp preference suy biến" khi encoder đã robust.
+`log.jsonl` ghi lại `L_P`, `L_A`, `reward_acc`, `reward_margin`, độ dài câu trả lời, độ tương đồng cosine của feature, và các chỉ số kiểm tra giả thuyết "cặp preference suy biến" (ReAdPO T0, xem `adpo/diagnostics.py`):
 
-## Con số cần đạt (Table 1, LLaVA-1.5-7B; clean / 2/255 / 4/255)
+| Chỉ số | Ý nghĩa |
+|---|---|
+| `frac_identical_pairs`, `prefix_frac`, `tok_f1` | y_w trùng hệt y_l; tỉ lệ phần đầu câu trùng nhau; F1 theo token |
+| `sigma_neg_u`, `pio_coef` | σ(−u) và hệ số β·σ(−u) mà PIO đặt lên g(y_w, x) − g(y_l, x_adv) |
+| `p_min_adv`, `p_mean_adv`, `frac_tok_p_lt_0.1` | xác suất token của y_w trên ảnh nhiễu |
+| `conflict_tok_frac` | tỉ lệ token (thuộc phần đầu trùng) có λ·w_t < β·σ(−u): PIO thắng AIO, đẩy ngược chiều robust |
+
+- `probe.jsonl`: mỗi `--diag_every` bước (mặc định 100, và trước bước 1), trên 8 ảnh cố định, từng mẫu một. Gồm ρ = ⟨g_adv, g_cl⟩/‖g_adv‖², ‖g_cl‖, ‖g_adv‖, cos(d_P, d_A), ‖d_P‖/(λ‖d_A‖), u, p_min.
+- `pairs.jsonl`: vài cặp (y_w, y_l) đã giải mã ở mỗi bước log, để đo độ tương đồng ngữ nghĩa offline.
+- Các chẩn đoán không làm đổi kết quả train (có test kiểm tra trọng số trùng từng bit).
+
+## Con số tham chiếu (Table 1 bản ICLR 2026, LLaVA-1.5-7B; clean / 2/255 / 4/255)
+
+Dùng để kiểm tra luồng chạy đúng, không cần trùng từng số. Bản ICLR chỉ train một mô hình AdPO ở ε = 2/255 và đánh giá ở cả hai mức ε.
 
 | Encoder | COCO | Flickr30k | TextVQA | VQAv2 |
 |---|---|---|---|---|
 | FARE² | 109.9 / 53.6 / 31.0 | 71.1 / 29.5 / 17.5 | 31.9 / 14.7 / 9.1 | 71.7 / 34.9 / 23.0 |
-| AdPO² | 114.3 / 62.7 / 40.7 | 73.8 / 32.4 / 18.1 | 32.2 / 16.5 / 10.2 | 71.9 / 34.1 / 23.1 |
-| AdPO⁴ | 109.2 / 65.3 / 47.8 | 65.7 / 33.8 / 24.1 | 30.0 / 16.0 / 10.1 | 70.0 / 41.1 / 32.4 |
+| AdPO | 115.3 / 68.9 / 47.6 | 75.9 / 38.6 / 27.9 | 35.5 / 24.2 / 17.6 | 73.6 / 52.3 / 37.6 |
 
 Số FARE² trong paper trùng với số công bố trong repo RobustVLM, nên dùng checkpoint có sẵn của tác giả FARE (bước `calib`) để kiểm tra khâu đánh giá, không cần train lại.
